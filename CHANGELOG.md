@@ -2,6 +2,10 @@
 
 ## 未發布
 
+## 0.70.0
+
+- 新增 認得 herdr pane 裡正在工作的 Agent：它在某張卡的 worktree 工作（working）或等批准（blocked）時，那張卡顯示處理中，自動流程與按 t、g、w、v 都不再重複派工
+
 ## 0.69.0
 
 - 新增全域 dispatch.json 的 disablePlugins：列出的外掛（名稱@來源）背景 Agent 不載入，主對話不受影響；寫在專案的 dispatch.json 不套用，面板會提示要放全域

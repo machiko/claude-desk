@@ -102,6 +102,7 @@
 - PR 狀態只讀 GitHub 與 Bitbucket；其他平台（或沒裝 `gh`）的合併靠 git 判斷，只認得 merge commit，squash、rebase、fast-forward 合併看不出來，要自己在卡片寫回。其他平台要讓推送 Agent 開 PR，在專案 `dispatch.json` 設 `pr.open`，沒設就只 push、留網址給你開。
 - 背景 Agent 沒有沙盒，push 範圍與不碰正式環境只靠提示詞，見 [README 的「安全須知」](../README.md#安全須知)。
 - 背景 Agent 停在權限提示時，面板只會標「等批准」並告訴你到終端機跑 `claude agents` 批准；Claude Code 沒有給面板代為批准的介面。
+- 面板認得 herdr pane 裡互動執行的 Agent：它在某張卡的 worktree 工作（working）時那張卡算處理中，停在權限或提問畫面（blocked）時算等批准並指出要到哪個 pane 確認，自動流程與按 t、g、w、v 都不再對那張卡派工；工作桌所在對話的根目錄、idle 或 done 的 pane 不算。面板不讀 pane 的輸出，也不能停止或回覆它；沒裝 herdr 時照舊。
 
 ## 設定
 
