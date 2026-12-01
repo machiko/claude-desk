@@ -4,15 +4,40 @@ import { displayWidth } from '../hooks/model'
 import { layoutBand } from '../hooks/band'
 import { demoSnapshot } from '../hooks/model'
 
+/** 沒有可見內容的節點：null、undefined、false、空字串，或沒設 height、子節點全空的 Box／Text（設了 height 的是空行佔位，不算空）。 */
+const isBlank = (node: any): boolean => {
+  if (node === null || node === undefined || node === false || node === '') return true
+  if (typeof node !== 'object') return false
+  if (node.type !== 'Box' && node.type !== 'Text') return false
+  if (node.props?.height !== undefined) return false
+  return (node.children ?? []).every(isBlank)
+}
+
+/** 剝得掉的包裝：沒設 height 的 column Box，去掉 engine 節點（Claude Code 原生內容）與空節點後只剩一個子節點。 */
+const wrappedChild = (node: any): any => {
+  if (node?.type !== 'Box' || node.props?.flexDirection !== 'column' || node.props?.height !== undefined) return undefined
+  const kept = (node.children ?? []).filter((child: any) => child?.type !== 'engine' && !isBlank(child))
+  return kept.length === 1 ? kept[0] : undefined
+}
+
+/**
+ * 從 drawn() 剝到摘要列的根元件：新版 Claude Code（2.1.332）在 AbovePrompt 多包兩層 column Box（desk 的 band＋原生內容、測試框架外層），
+ * 舊版（2.1.302）沒有包裝。遇到 row Box、設了 height 的 Box，或剩兩個以上子節點就停，摘要列退步成多行時斷言仍抓得到。
+ */
+const unwrapBand = (node: any): any => {
+  const inner = wrappedChild(node)
+  return inner === undefined ? node : unwrapBand(inner)
+}
+
 test('band is one row at every width, never wider than the body, pane button last', async ($, on) => {
   fixture(on)
   await $.command.run({ command: 'desk', args: 'refresh' } as any)
   for (const bodyColumns of [120, 80, 60, 47, 30]) {
     const band = await $.ui.mount(BAND(bodyColumns))
-    const drawn: any = await band.drawn()
-    expect(drawn.props.height).toBe(1)
-    expect(drawn.props.width).toBe(bodyColumns)
-    const texts = leaves(drawn, 'Text')
+    const root = unwrapBand(await band.drawn())
+    expect(root.props.height).toBe(1)
+    expect(root.props.width).toBe(bodyColumns)
+    const texts = leaves(root, 'Text')
     for (const node of texts) expect(text(node).includes('\n')).toBe(false)
     const button = await band.find({ key: 'pane' })
     expect(button?.text).toBe(bodyColumns < 48 ? '⌗' : '⌗ desk ▸')
@@ -20,6 +45,34 @@ test('band is one row at every width, never wider than the body, pane button las
     expect(visible <= bodyColumns).toBe(true)
     await band.unmount()
   }
+})
+
+/** AC-2：解包只剝包裝與原生內容，不穿透多行的摘要列。 */
+test('unwrapBand peels column wrappers and engine nodes but stops at a multi-row band', () => {
+  const box = (props: Record<string, unknown>, ...children: any[]) => ({ type: 'Box', props, children })
+  const row = () => box({ flexDirection: 'row', width: 80, height: 1 }, { type: 'Text', props: {}, children: ['desk'] })
+  const engine = { type: 'engine', props: {}, children: [] }
+  // 2.1.332：外層 column Box ＞ desk 的 column 包裝（band＋engine）＋空 Box。
+  const wrap = (inner: any, outerProps: Record<string, unknown> = { flexDirection: 'column' }) =>
+    box(outerProps, box({ flexDirection: 'column' }, inner, engine), box({}))
+  // 沒有包裝（2.1.302）
+  const bare = row()
+  expect(unwrapBand(bare)).toBe(bare)
+  // 兩層 column 包裝＋engine＋空 Box（2.1.332）
+  const band = row()
+  expect(unwrapBand(wrap(band))).toBe(band)
+  expect(unwrapBand(wrap(band)).props.height).toBe(1)
+  // 外層包裝剛好設了同寬：照樣往內剝，不停在外層
+  const same = row()
+  expect(unwrapBand(wrap(same, { flexDirection: 'column', width: 80 }))).toBe(same)
+  // 退步成 column Box 裡兩個 row（第二行是只設 height 1 的空行佔位）：停在那個 column Box
+  const twoRows = box({ flexDirection: 'column' }, row(), box({ height: 1 }))
+  expect(unwrapBand(wrap(twoRows))).toBe(twoRows)
+  expect(unwrapBand(wrap(twoRows)).props.height === 1).toBe(false)
+  // 設了 height 2、只有一個子節點的 column Box：不往內穿透
+  const tall = box({ flexDirection: 'column', height: 2 }, row())
+  expect(unwrapBand(wrap(tall))).toBe(tall)
+  expect(unwrapBand(wrap(tall)).props.height === 1).toBe(false)
 })
 
 test('the bar leads with the running case and its stages, and names who waits on you', () => {
