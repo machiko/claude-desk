@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { fixture, PANE, CARD_A, CARD_B, NOW, REGISTRY, TRUSTED, SESSION_ROOT, result, flat } from './fixture'
-import { screen } from './world'
+import { screen, busyAgent } from './world'
 import { ROOT as ALPHA, alphaOnly, helpers } from './alpha-chain'
 import { herdrAgentFor, parseHerdrAgents, approveText } from '../hooks/agents'
 import { KIND_LABEL } from '../hooks/kind-label'
@@ -63,7 +63,7 @@ test('herdr pane agent working in a card worktree marks the card busy and blocks
   expect(drawn).toContain(flat('Agent 在 herdr 的 pane w1:p3 工作（impl）'))
   // 處理中：t、v 不是可按的按鈕
   expect(await ui.find({ type: 'Button', key: `${PREFIX_B}verify` })).toBeUndefined()
-  // 自動流程與 /desk go 都不派
+  // /desk go 也不派（自動流程各條路徑見檔尾）
   const go = await $.command.run({ command: 'desk', args: 'go Beta' } as any)
   await clock.advance(10_000); await clock.settle()
   expect(data.launches).toHaveLength(0)
@@ -249,3 +249,176 @@ test('desk never stops or reads output of a herdr pane agent', async ($, on) => 
   for (const argv of data.herdrCalls) expect(argv.slice(0, 3)).toEqual(['herdr', 'agent', 'list'])
   await ui.unmount()
 })
+
+/**
+ * AC-1、AC-2 的「自動流程不派工」：自動流程會派工或跑檢查的每一條路徑，各給一個「下一次觸發就會動」的狀態，
+ * pane Agent working／blocked 時什麼都不動；同一個狀態 pane Agent 是 idle 時照常派出（對照組，證明擋下的是 pane Agent）。
+ */
+const ME = 'fixture-session'
+const OPEN_PR = { number: 12, state: 'OPEN', baseRefName: 'main', headRepositoryOwner: { login: 'acme' }, url: 'https://github.com/acme/shop/pull/12', statusCheckRollup: [{ conclusion: 'SUCCESS', status: 'COMPLETED' }] }
+const SPEC_GATE = '- 關卡：spec：待確認規格（AC-1～AC-2）'
+const turnDone = (turnId: string) => ({ answer: '', durationMs: 4000, isAborted: false, turnId, reason: 'answer' }) as any
+const ranChecks = (data: any) => data.processCalls.filter((c: any) => c.argv[0] === 'sh').length
+const step = async (clock: any, times = 1) => { for (let i = 0; i < times; i++) { await clock.advance(2500); await clock.settle() } }
+
+/** 派出去的 Agent 出現在 claude agents 清單（在跑），原本的清單留著。 */
+function launchesShow(data: any, clock: any) {
+  data.launch = async (e: any) => {
+    const id = `e000000${data.launches.length}`
+    data.agents = [...data.agents, { ...busyAgent(e.argv[3], e.init.cwd), id, sessionId: `${id}-0000-4000-8000-000000000000`, startedAt: clock.now() }]
+    return result(0, id)
+  }
+}
+
+/** 只留一張卡（Alpha 或 Beta）、可派工、完成檢查核准過。 */
+function only(data: any, clock: any, name: 'Alpha' | 'Beta') {
+  if (name === 'Alpha') alphaOnly(data, clock)
+  else onlyBeta(data)
+  data.store.trustedVerify = { [CARD_A]: 'node test.mjs', [CARD_B]: 'npm test' }
+  launchesShow(data, clock)
+}
+
+/** 這個對話的流程剛結束一次派工（kind）、還沒處理。 */
+function justFinished(data: any, root: string, kind: string, chain: Record<string, unknown> = {}) {
+  data.store.chains = { [root]: { owner: ME, startedAt: 0, round: 0, ...chain } }
+  data.store.jobs = { [root]: { sessionId: 'a0000009-0000-4000-8000-000000000000', last: { launchName: 'desk-x-0', nativeId: 'a0000009', sessionId: 'a0000009-0000-4000-8000-000000000000', kind, startedAt: 0, fresh: false, owner: ME } } }
+}
+
+/** 這個對話的流程在 head 審查過關、上一次派工處理過。 */
+function passedAt(data: any, root: string, card: string, head: string, chain: Record<string, unknown> = {}) {
+  const branch = data.git[root]?.branch
+  data.store.chains = { [root]: { owner: ME, startedAt: 0, round: 0, passed: true, reviewHead: head, reviewBranch: branch, judgedHead: head, judgedBranch: branch, ...chain } }
+  data.store.verifies = { [card]: { command: data.store.trustedVerify[card], at: 0, ok: true, exitCode: 0, tail: [], truncated: false, head } }
+  data.store.jobs = { [root]: { sessionId: 'a0000009-0000-4000-8000-000000000000', last: { launchName: 'desk-x-0', nativeId: 'a0000009', sessionId: 'a0000009-0000-4000-8000-000000000000', kind: 'review', startedAt: 0, fresh: true, owner: ME, handled: true, ended: { how: 'finished' } } } }
+}
+
+const setGate = (data: any, card: string, gate: string) => { data.files[card] = data.files[card]!.replace(/- 關卡：.*$/m, `- 關卡：${gate}`) }
+
+type AutoPath = {
+  label: string
+  root: string
+  /** 準備到「下一次觸發，自動流程就會派工或跑檢查」。 */
+  setup: ($: any, data: any, clock: any, on: any) => Promise<void> | void
+  /** 觸發自動流程（重新整理、回合結束、名額空出）。 */
+  trigger: ($: any, data: any, clock: any) => Promise<void>
+}
+
+const AUTO_PATHS: AutoPath[] = [
+  {
+    label: 'check and review after the build ends',
+    root: ALPHA,
+    setup: (_$, data, clock) => { only(data, clock, 'Alpha'); justFinished(data, ALPHA, 'continue') },
+    trigger: async ($, _data, clock) => { await refresh($, clock); await step(clock, 3) },
+  },
+  {
+    label: 'fix after a review with HIGH',
+    root: ALPHA,
+    setup: (_$, data, clock) => {
+      only(data, clock, 'Alpha')
+      setGate(data, CARD_A, 'review：CRITICAL 0、HIGH 1、MEDIUM 0、LOW 0；漏稽核')
+      data.store.verifies = { [CARD_A]: { command: 'node test.mjs', at: 0, ok: true, exitCode: 0, tail: [], truncated: false, head: 'h1' } }
+      justFinished(data, ALPHA, 'review', { reviewHead: 'h1', reviewBranch: 'feature/alpha' })
+    },
+    trigger: async ($, _data, clock) => { await refresh($, clock); await step(clock, 2) },
+  },
+  {
+    label: 'recheck after a new commit on a passed branch',
+    root: ALPHA,
+    setup: (_$, data, clock) => {
+      only(data, clock, 'Alpha')
+      setGate(data, CARD_A, 'review：CRITICAL 0、HIGH 0、MEDIUM 0、LOW 0；過')
+      passedAt(data, ALPHA, CARD_A, 'h1')
+      data.git[ALPHA].head = 'h2'
+    },
+    trigger: async ($, _data, clock) => { await refresh($, clock); await step(clock, 3) },
+  },
+  {
+    label: 'conflict agent when the passed branch conflicts with base',
+    root: BETA,
+    setup: (_$, data, clock) => {
+      only(data, clock, 'Beta')
+      data.gh = [OPEN_PR]
+      data.files[CARD_B] = '<!-- DESK -->\n- 狀態：Beta 過關\n- 驗證：`npm test`\n- 等你：無\n- 下一步：合併\n- 關卡：review：CRITICAL 0、HIGH 0、MEDIUM 0、LOW 1；可合併\n<!-- /DESK -->'
+      data.git[BETA] = { branch: 'feature/b', head: 'h1', remote: 'git@github.com:acme/shop.git', releases: '', conflicts: ['src/a.ts'] }
+      passedAt(data, BETA, CARD_B, 'h1')
+    },
+    trigger: async ($, _data, clock) => { for (let i = 0; i < 3; i++) { await refresh($, clock); await step(clock) } },
+  },
+  {
+    label: 'build of a stacked card released after its original merged',
+    root: BETA,
+    setup: (_$, data, clock) => {
+      only(data, clock, 'Beta')
+      data.store.chains = { [BETA]: { owner: ME, startedAt: 0, round: 0, stackDispatch: true } }
+    },
+    trigger: async ($, _data, clock) => { await refresh($, clock); await step(clock) },
+  },
+  {
+    label: 'fix of a review MEDIUM you picked to fix',
+    root: ALPHA,
+    setup: (_$, data, clock) => {
+      only(data, clock, 'Alpha')
+      setGate(data, CARD_A, 'review：CRITICAL 0、HIGH 0、MEDIUM 1、LOW 0；可')
+      passedAt(data, ALPHA, CARD_A, 'h1', { fixTotal: 2, fixBranch: 'feature/alpha', mediumFixAt: 'h1' })
+    },
+    trigger: async ($, _data, clock) => { await refresh($, clock); await step(clock) },
+  },
+  {
+    label: 'build when the conversation confirms the spec and the turn ends',
+    root: BETA,
+    setup: (_$, data, clock, on) => {
+      only(data, clock, 'Beta')
+      data.files[CARD_B] = data.files[CARD_B]!.replace('- 關卡：無', SPEC_GATE)
+      // 主對話跑 card.py spec-ok beta：照腳本的效果清掉關卡（腳本本身在 skills/card/tests 驗）
+      on('tool.call', { tool: 'Bash' }, () => {
+        data.files[CARD_B] = data.files[CARD_B]!.replace(SPEC_GATE, '- 關卡：無').replace(/- 狀態：.*$/m, '- 狀態：規格已確認（AC-1～AC-2），可派實作')
+        return { result: { stdout: `規格已確認（AC-1～AC-2），關卡清為「無」：${CARD_B}\n`, stderr: '', interrupted: false } }
+      })
+      on('turn.complete', () => ({ text: '' }))
+    },
+    trigger: async ($, _data, clock) => {
+      await refresh($, clock)
+      await $.tool.call({ tool: 'Bash', command: 'python3 /home/u/.claude/plugins/desk/skills/card/scripts/card.py spec-ok beta' } as any)
+      await clock.advance(1000); await clock.settle()
+      await $.turn.complete(turnDone('t1'))
+      await clock.settle()
+    },
+  },
+  {
+    label: 'queued auto review when a slot frees up',
+    root: ALPHA,
+    setup: async ($, data, clock) => {
+      only(data, clock, 'Alpha')
+      // 名額滿（別的專案 3 個工作桌 Agent）：實作結束、檢查通過後的審查排進隊伍
+      data.agents = [busyAgent('desk-m0-0', '/home/u/other/one'), busyAgent('desk-m0-1', '/home/u/other/two'), busyAgent('desk-m0-2', '/home/u/other/three')]
+      justFinished(data, ALPHA, 'continue')
+      await refresh($, clock); await step(clock, 3)
+      expect(data.launches).toHaveLength(0)
+    },
+    trigger: async ($, data, clock) => {
+      data.agents = data.agents.map((a: any) => a.name === 'desk-m0-0' ? { ...a, status: 'idle', state: 'done' } : a)
+      await refresh($, clock); await step(clock)
+    },
+  },
+]
+
+for (const path of AUTO_PATHS) {
+  for (const status of ['working', 'blocked', 'idle'] as const) {
+    const name = status === 'working'
+      ? `herdr pane agent working in a card worktree marks the card busy and blocks auto dispatch — ${path.label}`
+      : status === 'blocked'
+        ? `herdr pane agent blocked shows approval wait pointing to its pane — no auto dispatch: ${path.label}`
+        : `herdr pane agents outside the worktree, idle, or in the desk session root do not mark a card busy — idle pane lets auto dispatch run: ${path.label}`
+    test(name, { timeoutMs: 15_000 }, async ($, on) => {
+      const { data, clock } = fixture(on)
+      await path.setup($, data, clock, on)
+      const launched = data.launches.length
+      const checked = ranChecks(data)
+      data.herdr = [pane({ cwd: `${path.root}/src`, status })]
+      await path.trigger($, data, clock)
+      const started = data.launches.slice(launched).filter((e: any) => e.init?.cwd === path.root).length + ranChecks(data) - checked
+      if (status === 'idle') expect(started).toBeGreaterThan(0)
+      else expect(started).toBe(0)
+    })
+  }
+}
