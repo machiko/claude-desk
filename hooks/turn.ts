@@ -142,7 +142,9 @@ export const TURN_TEXT = {
   archiveCmd: (cmd: string) => t('turn.archiveCmd', { cmd }),
 } as const
 
-const runningText = (c: Case) => c.releasing ? TURN_TEXT.releasing(c.releasing) : RUNNING_TEXT[runningKind(c) ?? c.chain?.lastKind ?? 'continue'] ?? RUNNING_TEXT.continue!
+/** herdr pane 裡的 Agent 在工作：說在哪個 pane、叫什麼；不提 l 看輸出（面板不讀 pane 畫面）。 */
+const herdrRunning = (c: Case): string | undefined => c.agent?.source === 'herdr' ? t('turn.runningHerdr', { pane: c.agent.pane ?? '', name: c.agent.name || 'Agent' }) : undefined
+const runningText = (c: Case) => c.releasing ? TURN_TEXT.releasing(c.releasing) : herdrRunning(c) ?? RUNNING_TEXT[runningKind(c) ?? c.chain?.lastKind ?? 'continue'] ?? RUNNING_TEXT.continue!
 
 // 派工（dispatch.ts）也要用，放在 pipeline.ts；這裡照舊匯出。
 export { needsPr, needsPush }

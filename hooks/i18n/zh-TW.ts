@@ -207,6 +207,7 @@ export const zhTW = {
   // 「輪到你」（hooks/turn.ts）：`<鍵> <動作>（<補充>）`，括號外 30 字內，補充用「，」接在同一個括號裡
   'turn.noteSep': '，',
   'turn.runningCode': 'Agent 在寫程式（l 看輸出）',
+  'turn.runningHerdr': 'Agent 在 herdr 的 pane {pane} 工作（{name}）',
   'turn.runningFix': 'Agent 在修正（l 看輸出）',
   'turn.runningSync': 'Agent 在同步卡片（l 看輸出）',
   'turn.runningReview': 'Agent 在驗收（新對話）',
@@ -695,6 +696,7 @@ export const zhTW = {
   // hooks/agents.ts、hooks/approve-check.ts、hooks/probes.ts：等權限批准、測試指令未核准、Docker 讀不到
   'agents.approveBeacon': 'Agent 在等權限批准：到 {name} 終端機視窗確認{what}；確認後面板會自動更新',
   'agents.approve': 'Agent 在等權限批准：到終端機跑 claude agents 選 {name} 批准；批准後面板會自動更新',
+  'agents.approveHerdr': 'Agent 在等權限批准：到 herdr 的 pane {pane} 確認（{name}）；確認後面板會自動更新',
   'approveCheck.unapproved': '{name}：測試指令還沒經你核准，這次沒派工也沒跑測試；到面板按兩次 v（或 g）核准：{verify}',
   'probes.dockerDown': '無法讀取（Docker 未啟動？）',
 

@@ -7,14 +7,14 @@ import type { AgentInfo, Case, FeedEvent, SettingsChecked, Snapshot, Verify } fr
 import { CARD_CMD, parseRegistry } from './card'
 import { buildCase, caseNamed, demoCases, events, feedOnDesk, stateOf, settleMergedAsk } from './model'
 import { plain, errorText, parseOsc7501 } from './text'
-import { agentLog, beaconProbe, clearProbeCaches, commitTime, conflictProbe, containers, deskPaths, diffBase, gitProbe, gitStatus, home, lastLineOf, loadSettings, logTail, logTailOf, mergedProbe, models, prProbe, riskOf, settingsReport, versions, verifyResult } from './probes'
+import { agentLog, beaconProbe, clearProbeCaches, deskSessionRoot, herdrAgents, commitTime, conflictProbe, containers, deskPaths, diffBase, gitProbe, gitStatus, home, lastLineOf, loadSettings, logTail, logTailOf, mergedProbe, models, prProbe, riskOf, settingsReport, versions, verifyResult } from './probes'
 import { deploySteps, historyEntries, parseReminders, preflightLine, reviewTop } from './extras'
 import { layoutBand, renderBand } from './band'
 import { renderPane, picksKey, moreKeyOf } from './pane'
 import type { PaneActions, PaneView } from './pane'
 import { KIND_LABEL, REVIEW_FILE, SECURITY_FILE, buildPrompt, liveHolds, dispatchRefusal, refusalOf, refusalText } from './dispatch'
 import { runOf } from './run-time'
-import { launchName, runningDeskAgents, agentsByRoot, applyOscToAgent, endedAlive, endedHow, rawAgents, supersede, asksFor, agentInfo, askClearedOnCard } from './agents'
+import { launchName, runningDeskAgents, agentsByRoot, applyOscToAgent, endedAlive, endedHow, rawAgents, supersede, asksFor, agentInfo, askClearedOnCard, herdrAgentFor } from './agents'
 import { modelFor, normalizeRoot, pitfallsFor, settingsNotices } from './settings'
 import { REGISTRY_FORMAT, newerFormatNotices, registryFormat } from './formats'
 import type { FormatsSeen, NewerFormat } from './formats'
@@ -33,7 +33,7 @@ import { tutorial, TUTORIAL_KEY, setTutorial, cancelSim, simAgents, startSim, re
 export { tutorial } from './tutorial-run'
 import { checkQueue, checking, isQueued, runVerify, resetCheckingState } from './verify-runner'
 export { checkQueue, verifyPending, runVerify } from './verify-runner'
-import { slots, launchKinds, launchingCount, launchedSince, launchEventCount, busyNow, busyRefused, confirmedIdle, startedSince, dispatch, resetDispatchState } from './dispatch-runner'
+import { slots, launchKinds, launchingCount, launchedSince, launchEventCount, busyNow, busyRefused, confirmedIdle, startedSince, dispatch, herdrRefused, resetDispatchState } from './dispatch-runner'
 export { dispatch, launchingCount, busyRefused, confirmedIdle } from './dispatch-runner'
 import { SESSIONS_KEY, SPIN_MS, VERIFIES_KEY, confirmed, feedPush, launch, loadChains, loadJobs, loadSummaries, me, missingRegistry, confirmThen, openPath, refreshMs, registryError, runGraceMs, statusLine, summarizeStatuses, tellPanel, toggleLogs } from './desk-io'
 import { isEmpty } from './layout'
@@ -170,7 +170,12 @@ export async function refresh($: any, options: PluginOptions) {
     // 教學不看真的背景 agent，只看模擬的那一個。
     const agentsAskedAt = await $.clock.now()
     const launchesAtAsk = launchEventCount()
-    const agentsOut = tutorial ? null : await $.process.run(['claude', 'agents', '--json', '--all'], { timeoutMs: 60_000 }).catch(() => null)
+    // herdr pane 裡互動執行的 Agent 跟 claude agents 同一輪問一次（沒裝或失敗是空清單）；教學不看。
+    const [agentsOut, herdrList, deskRoot] = await Promise.all([
+      tutorial ? null : $.process.run(['claude', 'agents', '--json', '--all'], { timeoutMs: 60_000 }).catch(() => null),
+      tutorial ? [] : herdrAgents($),
+      tutorial ? '' : deskSessionRoot($),
+    ])
     const jobs = await loadJobs($)
     // 被後來派工取代、還停在提問的工作桌 Agent 不代表任務：拿掉它們再挑（狀態照卡片走），之後停掉。
     const { list, superseded } = supersede(agentsOut && agentsOut.exitCode === 0 ? rawAgents(agentsOut.stdout) : [], lastLaunches(jobs))
@@ -208,6 +213,8 @@ export async function refresh($: any, options: PluginOptions) {
           agent = beacon.agent
           if (agent.id) logs.set(agent.id, beacon.log)
         }
+        // 背景 Agent、啟動中、信標都沒有：herdr pane 裡在這個 worktree 工作的 Agent 也算處理中（不讀輸出、不能停止）。
+        if (!agent) agent = herdrAgentFor(herdrList, base.root, deskRoot)
       }
       // 對得上最後一次派工：帶著它在做什麼（審查、同步在跑時六段不退回實作）。
       if (agent && last && agent.name === last.launchName) agent = { ...agent, kind: last.round ? 'fix' : last.kind }
@@ -759,6 +766,7 @@ export const register: Register = (on, options) => {
         if (kind === 'continue') await trustCheck($, c)
         // 額度煞車擋在派審查前：g 直接派那次審查，不多派實作。
         if (kind === 'continue' && (await resumeQuotaHeld($, options, c)) !== null) return
+        if (!tutorial && await herdrRefused($, c, kind)) return
         await dispatch($, options, c, kind)
       })(),
       stop: c => void (async () => { if (await confirmed($, `${c.statusPath}\nstop`)) await stopAgent($, c) })(),
