@@ -9,7 +9,7 @@ import type { DispatchKind, JobRecord, QueueOpts, RootJobs, ReviewOpts, Untruste
 import type { DispatchSettings } from './settings'
 import type { RawAgent } from './agents'
 import { isApproved, trustedChecks, unapprovedText } from './approve-check'
-import { loadSettings, deskPaths, diffBase, diffFiles, gitProbe, home, originRemote, riskOf, worktreeMark } from './probes'
+import { loadSettings, deskPaths, diffBase, diffFiles, gitProbe, herdrAgentNow, home, originRemote, riskOf, worktreeMark } from './probes'
 import { me, loadJobs, loadChains, saveChain, confirmed, feedPush, tellPanel, launch, runGraceMs, JOBS_KEY } from './desk-io'
 import { hasAgentQueue, isAgentQueued, labelOf, notSent, queuePosition, enqueueDispatch, requeue } from './agent-queue'
 import { startSim } from './tutorial-run'
@@ -106,13 +106,33 @@ export async function confirmedIdle($: any, c: Case, key: string, doing: string)
   return await confirmed($, `${c.statusPath}\n${key}`) && !(await busyRefused($, c, doing))
 }
 
-/** 快照之後才開始跑的 Agent：下一輪重新整理前快照還不知道，按下時直接問 claude agents。 */
+/**
+ * 快照之後才開始跑的 Agent：下一輪重新整理前快照還不知道，按下時直接問 claude agents；
+ * 沒查到再問一次 herdr（pane 裡互動執行、在這張卡 worktree 工作的 Agent）。
+ */
 export async function startedSince($: any, c: Case): Promise<boolean> {
   if (tutorial || c.demo) return false
   const out = await $.process.run(['claude', 'agents', '--json', '--all'], { timeoutMs: PRESS_AGENTS_MS }).catch(() => null)
-  if (!out || out.exitCode !== 0) return false
-  const agent = agentsByRoot(supersede(rawAgents(out.stdout), lastLaunches(await loadJobs($))).list)[c.root]
+  const agent = out && out.exitCode === 0 ? agentsByRoot(supersede(rawAgents(out.stdout), lastLaunches(await loadJobs($))).list)[c.root] : undefined
+  if (agent && isBusy({ ...c, agent })) return true
+  return await herdrStarted($, c)
+}
+
+/** 快照之後 herdr pane 裡才開始在這張卡 worktree 工作（working／blocked）的 Agent；沒裝 herdr 或問不到都是 false。 */
+export async function herdrStarted($: any, c: Case): Promise<boolean> {
+  if (tutorial || c.demo) return false
+  const agent = await herdrAgentNow($, c.root)
   return !!agent && isBusy({ ...c, agent })
+}
+
+/**
+ * 面板按 g、w 這類派工鍵、真的要派的那一次：快照之後 herdr pane 裡才開始在這張卡工作的 Agent，即時問一次 herdr 擋下（D-07）。
+ * 不多問 claude agents（不改它的判斷）；放在 dispatch() 外面，不在派工佔位的路上多一個 await。
+ */
+export async function herdrRefused($: any, c: Case, kind: DispatchKind): Promise<boolean> {
+  if (!(await herdrStarted($, c))) return false
+  $.ui.toast(t('toast.named', { name: c.name, text: `${WORD.busyRefused}${KIND_LABEL[kind]}` }))
+  return true
 }
 
 /** 重新整理讀到的 agents 清單在這麼久之內，派工直接沿用（算名額、當啟動前的清單），不再跑一次 claude agents。 */

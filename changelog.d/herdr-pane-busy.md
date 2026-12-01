@@ -1,0 +1,1 @@
+- 新增 認得 herdr pane 裡正在工作的 Agent：它在某張卡的 worktree 工作（working）或等批准（blocked）時，那張卡顯示處理中，自動流程與按 t、g、w、v 都不再重複派工

@@ -3,7 +3,7 @@
 import type { PluginOptions } from 'claude-code'
 import type { AgentInfo, Case, PrInfo, Snapshot, Verify } from '../types'
 import { expandHome } from './card'
-import { beaconAgentInfo, beaconRootOf, isBeaconId, parseBeaconJson } from './agents'
+import { beaconAgentInfo, beaconRootOf, herdrAgentFor, isBeaconId, parseBeaconJson, parseHerdrAgents } from './agents'
 import { lastMeaningful, parseOsc7501, plain } from './text'
 import { summarizeCheck } from './verify-summary'
 import { MODEL_KINDS, modelFor, normalizeRoot, parseSettings, settingsProblems } from './settings'
@@ -510,6 +510,29 @@ export async function pidAlive($: any, pid: number | undefined): Promise<boolean
   if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return true
   const r = await $.process.run(['kill', '-0', String(pid)], { timeoutMs: 2_000 }).catch(() => null)
   return !!r && r.exitCode === 0
+}
+
+/** 問 herdr 最多等這麼久；herdr 卡住時重新整理與按鍵都不被拖慢。 */
+export const HERDR_TIMEOUT_MS = 5_000
+
+/**
+ * herdr pane 裡的 Agent 清單（`herdr agent list`）。沒裝 herdr、指令失敗、逾時、輸出不對都回空清單、不出聲：
+ * 面板與派工就跟沒有 herdr 時一樣。只問狀態清單，不讀 pane 的輸出（畫面可能有機密）。
+ */
+export async function herdrAgents($: any): Promise<any[]> {
+  const r = await $.process.run(['herdr', 'agent', 'list'], { timeoutMs: HERDR_TIMEOUT_MS }).catch(() => null)
+  return r && r.exitCode === 0 ? parseHerdrAgents(String(r.stdout ?? '')) : []
+}
+
+/** 工作桌所在對話的根目錄：在那裡的 herdr pane Agent 就是工作桌自己，不算進任何一張卡。問不到是空字串。 */
+export async function deskSessionRoot($: any): Promise<string> {
+  return String((await $.session.root().catch(() => '')) ?? '')
+}
+
+/** 現在就問一次 herdr：這張卡 worktree 裡有沒有 working／blocked 的 pane Agent。 */
+export async function herdrAgentNow($: any, root: string): Promise<AgentInfo | undefined> {
+  const [list, deskRoot] = await Promise.all([herdrAgents($), deskSessionRoot($)])
+  return herdrAgentFor(list, root, deskRoot)
 }
 
 /** 探測 worktree 裡的外部 Agent 信標（`.task/agent-state.json`）與即時輸出（`.task/AGENT-OUT.md`）。 */

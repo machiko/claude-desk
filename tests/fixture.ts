@@ -87,6 +87,13 @@ export function fixture(on: any) {
     /** 輸入框裡還沒送出的字（$.prompt.read 讀到的）；預設空的。預填照 mode 改它（replace 換掉、append／insert 接在後面），送出後清空。 */
     draft: '',
     run: async (_e: any): Promise<any> => result(0, 'all green\n'),
+    /**
+     * `herdr agent list` 的回答：null 模擬沒裝 herdr（exit 127）；字串原樣當 stdout；函式自己回結果（可丟錯模擬逾時）；
+     * 陣列包成 herdr 的 JSON（`{ result: { agents } }`）。不記進 processCalls，既有測試不受影響。
+     */
+    herdr: null as null | string | any[] | ((e: any) => any),
+    /** desk 對 herdr 下過的每一個指令（argv）。 */
+    herdrCalls: [] as string[][],
     /** `claude stop <id>` 停過的 id（依序）。 */
     stops: [] as string[],
     /** 不是 null 就讓 `claude stop` 失敗，stderr 是這句；null 交給 run。 */
@@ -131,6 +138,13 @@ export function fixture(on: any) {
     // desk 自我更新的自動檢查：預設查不到安裝（失敗不出聲），也不算進 processCalls。
     if (e.argv[0] === 'claude' && e.argv[1] === 'plugin') return { value: result(1, '', 'plugin list unavailable in tests') }
     if (e.argv[0] === 'claude' && e.argv[1] === 'agents') return { value: result(0, JSON.stringify(data.agents)) }
+    if (e.argv[0] === 'herdr') {
+      data.herdrCalls.push(e.argv.map(String))
+      const h = data.herdr
+      if (h === null) return { value: result(127, '', 'herdr: command not found') }
+      if (typeof h === 'function') return { value: await h(e) }
+      return { value: result(0, typeof h === 'string' ? h : JSON.stringify({ id: 'cli:agent:list', result: { agents: h, type: 'agent_list' } })) }
+    }
     if (e.argv[0] === 'docker' && e.argv[1] === 'compose' && e.argv[2] === 'ps') { data.composeCalls.push(e); return { value: data.compose === null ? result(1, '', 'Cannot connect to the Docker daemon') : result(0, data.compose) } }
     if (e.argv[0] === 'git') {
       if (e.argv[1] === '-C') data.gitCalls.push({ root: String(e.argv[2]), args: e.argv.slice(3).map(String) })

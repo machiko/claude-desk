@@ -99,8 +99,11 @@ const RENAMED: Record<string, string> = {
   '完成檢查的指令還沒經你核准：按兩次 v 核准並執行，流程接著走': '測試指令還沒經你核准：按兩次 v 核准並執行，流程接著走',
 }
 
+/** 每種舊句都重新整理、畫兩次面板：整套一起跑、負載高時會超過預設的 5 秒。 */
+const SLOW_MS = 15_000
+
 /** AC-3 */
-test('test_legacy_sentence_records_are_still_recognized', async ($, on) => {
+test('test_legacy_sentence_records_are_still_recognized', { timeoutMs: SLOW_MS }, async ($, on) => {
   // 讀：舊句認回同一種代碼，參數（數字、名稱）一起還原；句子原樣顯示（換詞前的兩句顯示新說法）
   for (const { old, now } of LEGACY) {
     const read = readStop(old)

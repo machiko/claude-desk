@@ -97,9 +97,54 @@ export const approvalWait = (a: AgentInfo | undefined) => a?.waitsFor === 'permi
 
 /** 等權限批准時給人看的那句：現在卡最上方、摘要列與列表都用它。 */
 export const approveText = (c: Pick<Case, 'agent'>) =>
-  c.agent?.source === 'beacon'
-    ? t('agents.approveBeacon', { name: c.agent.name || 'Agent', what: c.agent.waitingFor ? t('word.paren', { text: c.agent.waitingFor }) : '' })
-    : t('agents.approve', { name: c.agent?.name || 'Agent' })
+  c.agent?.source === 'herdr'
+    ? t('agents.approveHerdr', { name: c.agent.name || 'Agent', pane: c.agent.pane ?? '' })
+    : c.agent?.source === 'beacon'
+      ? t('agents.approveBeacon', { name: c.agent.name || 'Agent', what: c.agent.waitingFor ? t('word.paren', { text: c.agent.waitingFor }) : '' })
+      : t('agents.approve', { name: c.agent?.name || 'Agent' })
+
+// ---------- herdr pane 裡互動執行的 Agent（`herdr agent list`） ----------
+
+/** `herdr agent list` 的輸出：讀 `.result.agents[]`；壞 JSON、欄位不對都回空清單。 */
+export function parseHerdrAgents(json: string): any[] {
+  try {
+    const agents = JSON.parse(json.replace(/^\uFEFF/, ''))?.result?.agents
+    return Array.isArray(agents) ? agents.filter(a => a && typeof a === 'object') : []
+  } catch {
+    return []
+  }
+}
+
+const slashed = (p: unknown): string => typeof p === 'string' ? p.replace(/\\/g, '/').replace(/\/+$/, '') : ''
+
+/** path 等於 root 或在 `root/` 底下（`beta-2` 不算在 `beta` 裡）。 */
+const within = (path: string, root: string): boolean => !!path && !!root && (path === root || path.startsWith(`${root}/`))
+
+/** herdr 的狀態對到面板：working 在跑、blocked 等批准；idle、done、unknown 都不算（unknown 不代表在工作）。 */
+const HERDR_STATUS: Readonly<Record<string, Pick<AgentInfo, 'status' | 'state' | 'waitsFor'>>> = {
+  working: { state: 'working', status: 'busy' },
+  blocked: { state: 'blocked', status: 'waiting', waitsFor: 'permission' },
+}
+
+/** pane Agent 所在的路徑：cwd 或前景 cwd，有一個在 root 裡就算；在工作桌對話的根目錄裡的不算。 */
+const herdrInRoot = (a: any, root: string, deskRoot: string): boolean =>
+  [slashed(a?.cwd), slashed(a?.foreground_cwd)].some(p => within(p, root) && !within(p, deskRoot))
+
+/**
+ * 在這張卡 worktree 裡工作的 herdr pane Agent：working 算處理中、blocked 算等批准（多個時 blocked 優先）。
+ * 不給 id：面板不讀它的輸出、不能從面板停止。工作桌對話自己的根目錄裡的 pane 不算（D-01）。
+ */
+export function herdrAgentFor(list: readonly any[], root: string, deskRoot: string): AgentInfo | undefined {
+  const r = slashed(root)
+  const desk = slashed(deskRoot)
+  const hits = list.filter(a => HERDR_STATUS[String(a?.agent_status ?? '').toLowerCase()] && herdrInRoot(a, r, desk))
+  const pick = hits.find(a => String(a.agent_status).toLowerCase() === 'blocked') ?? hits[0]
+  if (!pick) return undefined
+  const runner = typeof pick.agent === 'string' && pick.agent.trim() ? plain(pick.agent.trim()) : 'Agent'
+  const name = typeof pick.name === 'string' && pick.name.trim() ? plain(pick.name.trim()) : runner
+  const pane = typeof pick.pane_id === 'string' && pick.pane_id.trim() ? plain(pick.pane_id.trim()) : undefined
+  return { name, runner, source: 'herdr', ...HERDR_STATUS[String(pick.agent_status).toLowerCase()]!, ...(pane ? { pane } : {}) }
+}
 
 const isBlocked = (a: any): boolean => String(a?.state ?? '').toLowerCase() === 'blocked'
 
